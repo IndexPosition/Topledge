@@ -5,7 +5,6 @@
 First public release. The app was called Stow before.
 
 - Much smoother: the notch opens without a hitch, buttons react at once, and a freeze of about 50 ms every ten seconds is gone.
-- Uses less memory.
 - A shelf that opened during a drag closes by itself when you drop the file somewhere else.
 - The Notch settings are split into three short pages.
 - The system widget explains that its RAM ring is about the whole Mac, and takes its color from macOS's own memory pressure.
