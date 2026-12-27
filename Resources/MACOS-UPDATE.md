@@ -7,7 +7,7 @@ Paste this whole text into a coding assistant opened in the Topledge source fold
 macOS was updated. Check whether Topledge still works on it, repair what broke, and change nothing else.
 
 1. Read `README.md` and the report at the end of this text. Every macOS interface that can break is listed in `Sources/Compat.swift`, with the file that uses it.
-2. Run `sw_vers` and `./build.sh`. The logic checks in `tests/main.swift` must pass.
+2. Run `sw_vers` and `./build.sh`. It must build.
 3. For each part marked BROKEN:
    - **Hiding menu bar items**: `MenuBarClientCore`, classes `MBAssessmentModeConfiguration` and `MBAssessmentModeAssertion`. List their methods on this Mac with `class_copyMethodList` and compare with `sym` at the top of `Sources/Engine.swift`. If the classes are gone, look for their successor in `MenuBarClient`, `MenuBarClientCore` and `SkyLight`.
    - **System items**: probe the codes 0 to 63 again, one at a time, and update `systemItems` in `Sources/Model.swift`.

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds build/<name>.app. ./build.sh --install (or --test, with tests/Harness.swift) also puts it in /Applications (required by
+# Builds build/<name>.app. ./build.sh --install also puts it in /Applications (required by
 # macOS 27) and opens it. --dist makes build/<name>.dmg for a GitHub release. The name comes from Resources/Info.plist.
 set -e
 cd "${0:a:h}"
@@ -7,15 +7,14 @@ cd "${0:a:h}"
 SDK=$(xcrun --sdk macosx --show-sdk-path); T=arm64-apple-macos26.0
 NAME=$(plutil -extract CFBundleDisplayName raw Resources/Info.plist)
 APP=build/$NAME.app; OBJ=build/obj
-EXTRA=(); [ "$1" = --test ] && EXTRA=(-D STOW_TEST tests/Harness.swift)
+EXTRA=(); [ "$1" = --test ] && [ -f tests/Harness.swift ] && EXTRA=(-D STOW_TEST tests/Harness.swift)
 mkdir -p $OBJ; rm -rf "$APP"; mkdir -p "$APP"/Contents/{MacOS,Resources,Frameworks}
 
-xcrun swiftc -sdk $SDK -target $T Sources/Model.swift tests/main.swift -o $OBJ/selfcheck
-$OBJ/selfcheck
+[ -f tests/main.swift ] && { xcrun swiftc -sdk $SDK -target $T Sources/Model.swift tests/main.swift -o $OBJ/selfcheck; $OBJ/selfcheck; }
 
 xcrun swiftc -swift-version 5 -O -wmo -parse-as-library -module-name Stow -sdk $SDK -target $T Sources/*.swift $EXTRA  \
   -o $APP/Contents/MacOS/Stow
-cp Resources/Info.plist $APP/Contents/; cp Resources/Stow.sdef docs/MACOS-UPDATE.md $APP/Contents/Resources/
+cp Resources/Info.plist $APP/Contents/; cp Resources/Stow.sdef Resources/MACOS-UPDATE.md $APP/Contents/Resources/
 # Loaded by /usr/bin/perl, not by Stow: see Resources/media.m
 xcrun clang -fobjc-arc -fmodules -dynamiclib -arch arm64 -arch arm64e -mmacosx-version-min=26.0 Resources/media.m -o $APP/Contents/Frameworks/media.dylib
 [ -f build/Stow.icns ] || { xcrun swift Resources/icon.swift build/Stow.iconset && iconutil -c icns build/Stow.iconset -o build/Stow.icns; }

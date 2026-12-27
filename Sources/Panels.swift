@@ -31,7 +31,7 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { wantsKey }
     var onScroll: (NSEvent) -> Bool = { _ in false }
     override func sendEvent(_ e: NSEvent) {
-        if e.type == .leftMouseDown, becomesKeyOnlyIfNeeded, !isKeyWindow { makeKey() }      // a click anywhere on a shelf gives it the keys
+        if e.type == .leftMouseDown, becomesKeyOnlyIfNeeded, !isKeyWindow { makeKey(); makeFirstResponder(nil) }      // a click anywhere on a shelf gives it the keys
         if e.type == .keyDown && onKey(e) || e.type == .scrollWheel && onScroll(e) { return }
         super.sendEvent(e)
     }

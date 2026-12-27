@@ -83,8 +83,8 @@ enum ShelfActions {
     static func menu(_ s: Shelf, _ items: [ShelfItem], _ v: NSView) -> NSMenu {
         let m = BlockMenu(), c = Store.shared.c
         func add(_ a: ShelfAct, to m: BlockMenu) {
-            let name = a.id == "copy" && items.count == 1 ? "Copy “\(items[0].name.prefix(28))”" : a.name
-            if let sub = a.sub { let k = m.sub(name, a.symbol); sub(s, items, v).forEach { x in if x.id == "-" { k.addItem(.separator()) } else { k.add(x.name, x.symbol) { x.run(s, items, v) } } } } else { m.add(name, a.symbol) { perform(a, s, items, v) } }
+            let name = a.id == "copy" && items.count == 1 ? "Copy “\(items[0].name.prefix(28))”" : a.name, icon = BlockMenu.icon(a.id) ?? a.symbol
+            if let sub = a.sub { let k = m.sub(name, icon); sub(s, items, v).forEach { x in if x.id == "-" { k.addItem(.separator()) } else { k.add(x.name, x.symbol) { x.run(s, items, v) } } } } else { m.add(name, icon) { perform(a, s, items, v) } }
         }
         func list(_ a: [ShelfAct], to m: BlockMenu) { var g: Int?; for x in a where fits(x, items) { if let g, g != x.group { m.addItem(.separator()) }; g = x.group; add(x, to: m) } }
         if !items.isEmpty {
@@ -317,8 +317,14 @@ final class BlockMenu: NSMenu {
     @objc private func go(_ i: NSMenuItem) { (i.representedObject as? () -> Void)?() }
     private static func image(_ s: String) -> NSImage? {
         if s.hasPrefix("file:") { let i = NSWorkspace.shared.icon(forFile: String(s.dropFirst(5))); i.size = NSSize(width: 16, height: 16); return i }
-        return s.isEmpty ? nil : NSImage(systemSymbolName: s, accessibilityDescription: nil)
+        if s == "airdrop" { let i = NSSharingService(named: .sendViaAirDrop)?.image.copy() as? NSImage; i?.size = NSSize(width: 16, height: 16); return i }
+        guard !s.isEmpty, let y = NSImage(systemSymbolName: s, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium)) else { return nil }
+        // macOS 27 leaves plain symbols out of menus, but shows a picture of one
+        let i = NSImage(size: NSSize(width: 18, height: 16), flipped: false) { b in let k = min(1, 18 / y.size.width, 16 / y.size.height), z = NSSize(width: y.size.width * k, height: y.size.height * k); y.draw(in: NSRect(x: b.midX - z.width / 2, y: b.midY - z.height / 2, width: z.width, height: z.height)); return true }
+        i.isTemplate = true; return i
     }
+    /// Apple's own apps are easier to find by their icon.
+    static func icon(_ id: String) -> String? { ["finder": "file:/System/Library/CoreServices/Finder.app", "messages": "file:/System/Applications/Messages.app", "notes": "file:/System/Applications/Notes.app", "airdrop": "airdrop"][id] }
 }
 
 final class Preview: NSObject, QLPreviewPanelDataSource {

@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// Pure data + decision logic. No AppKit, so tests/main.swift can compile this file alone.
+// Pure data + decision logic. No AppKit.
 
 enum Section: String, Codable, CaseIterable, Identifiable {
     case visible, hidden, always
@@ -398,4 +398,12 @@ func parseLyrics(_ s: String) -> [(t: Double, line: String)] {
 func batchNames(_ base: String, _ exts: [String]) -> [String] {
     let b = base.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces), pad = String(exts.count).count
     return exts.enumerated().map { n, e in (exts.count == 1 ? b : "\(b) " + String(repeating: "0", count: pad - String(n + 1).count) + "\(n + 1)") + (e.isEmpty ? "" : "." + e) }
+}
+
+/// Where a shelf opened by a drag goes (its center): above the pointer with a clear gap, below if there is no room, so
+/// letting go by accident never lands in it.
+func shelfSpot(pointer p: CGPoint, size: CGSize, in v: CGRect, gap: CGFloat = 100) -> CGPoint {
+    let up = p.y + gap + size.height <= v.maxY
+    let y = up ? p.y + gap + size.height / 2 : p.y - gap - size.height / 2
+    return CGPoint(x: min(max(p.x, v.minX + size.width / 2), max(v.maxX - size.width / 2, v.minX + size.width / 2)), y: y)
 }

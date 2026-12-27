@@ -1,6 +1,6 @@
 import AppKit
 
-// Everything in Stow that a macOS update can break, checked in one place. docs/MACOS-UPDATE.md is the repair guide.
+// Everything in Stow that a macOS update can break, checked in one place. Resources/MACOS-UPDATE.md is the repair guide.
 
 struct Check: Identifiable { var id: String { name }; let name: String, ok: Bool, effect: String }
 

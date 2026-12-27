@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
@@ -247,11 +248,17 @@ final class DropHost: NSView {
     override func mouseExited(with e: NSEvent) { onPointer(false) }
     private func own(_ s: NSDraggingInfo) -> Bool { (s.draggingSource as? DragView)?.window === window }
     private func at(_ s: NSDraggingInfo) -> String? { let p = convert(s.draggingLocation, from: nil); return zone(NSPoint(x: p.x, y: bounds.height - p.y)) }
-    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { onPointer(true); if own(s) || !accepts() { return [] }; onHover(true, at(s)); return .copy }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { onPointer(true); if own(s) || !accepts() { return [] }; s.draggingFormation = .pile; onHover(true, at(s)); return .copy }
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { if own(s) || !accepts() { return [] }; onHover(true, at(s)); return .copy }
     override func draggingExited(_ s: NSDraggingInfo?) { onHover(false, nil); onPointer(false) }
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
         guard accepts() else { return false }
+        // the pile flies to the middle of the shelf and shrinks into it
+        s.animatesToDestination = true
+        let end = NSRect(x: bounds.midX - 40, y: bounds.midY - 36, width: 80, height: 80)
+        s.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self], searchOptions: [:]) { i, _, _ in
+            let z = i.draggingFrame.size, k = 80 / max(z.width, z.height, 1); i.draggingFrame = NSRect(x: end.midX - z.width * k / 2, y: end.midY - z.height * k / 2, width: z.width * k, height: z.height * k)
+        }
         let z = at(s); onTake(); onHover(false, nil)
         // from another shelf: the items themselves, so nothing is lost on the way over the pasteboard
         if let v = s.draggingSource as? DragView { onDrop(v.live.map { var i = $0; i.id = UUID(); return i }, z); Theme.tap(); return true }
@@ -285,7 +292,10 @@ final class Drags {
         guard c.shelfShake && isShake(path, level: c.shelfShakeLevel) || flag.map({ e.modifierFlags.contains($0) }) == true else { return }
         fired = true
         if let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, c.shelfExclude.contains(app) { return }
-        if !Shelves.shared.hasEmptyOpen { closeUnused(Shelves.shared.new(at: NSPoint(x: p.x, y: p.y - 40), tiles: true)); Theme.tap() }
+        if !Shelves.shared.hasEmptyOpen { 
+            let v = (NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? screenUnderMouse()).visibleFrame
+            closeUnused(Shelves.shared.new(at: shelfSpot(pointer: p, size: ShelfView.size(false, tiles: !c.shelfTiles.isEmpty), in: v), tiles: true)); Theme.tap()
+        }
     }
     /// A shelf opened by a drag goes away again when the drag ends somewhere else. `up`: the button was already up last time.
     private func closeUnused(_ w: ShelfWindow?, up: Bool = false) {
@@ -339,11 +349,13 @@ final class DragView: NSView, NSDraggingSource {
         guard !live.isEmpty else { shelf?.say("The file is gone"); return NSSound.beep() }
         carried = Set(live.map(\.id))
         let at = convert(e.locationInWindow, from: nil)
-        beginDraggingSession(with: live.enumerated().map { n, i in
+        let session = beginDraggingSession(with: live.enumerated().map { n, i in
             let d = NSDraggingItem(pasteboardWriter: i.writer), o = CGFloat(min(n, 4)) * 4
-            d.setDraggingFrame(NSRect(x: at.x - 24 + o, y: at.y - 24 - o, width: 48, height: 48), contents: Thumbs.quick(i))
+            let m = Thumbs.quick(i), k = 72 / max(m.size.width, m.size.height, 1), z = NSSize(width: m.size.width * k, height: m.size.height * k)
+            d.setDraggingFrame(NSRect(x: at.x - z.width / 2 + o, y: at.y - z.height / 2 - o, width: z.width, height: z.height), contents: m)
             return d
-        }, event: d, source: self).animatesToStartingPositionsOnCancelOrFail = true
+        }, event: d, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true; session.draggingFormation = .pile
     }
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { Store.shared.c.shelfCopy ? [.copy, .link] : [.copy, .move, .link, .generic] }
     /// Global event monitors do not see our own drags: tell the notch, so a shelf can be carried there.
@@ -411,13 +423,23 @@ final class ShelfWindow {
         if ui.tiles { ui.tiles = false; resize() }
         if let zone, let a = ShelfActions.of(zone) { ShelfActions.perform(a, shelf, i, panel.contentView) }
     }
+    /// Dragging the card moves the shelf. A docked one comes off the edge.
+    func move(_ e: NSEvent) {
+        let was = panel.frame.origin; panel.performDrag(with: e)
+        let now = panel.frame.origin; guard was != now else { return }
+        used = true; if docked != nil { away?.cancel(); docked = nil }
+        clamp()
+    }
     func setGrid(_ on: Bool) { shelf.grid = on; resize() }
     private func resize() {
         guard !ui.tucked else { return }
-        let z = ShelfView.size(shelf.grid, tiles: ui.tiles), f = panel.frame
+        let z = ShelfView.size(shelf.grid, tiles: ui.tiles), f = panel.frame, v = screen.visibleFrame
         // docked at the right edge: grow to the left
         let x = docked == .maxX ? f.maxX - z.width : docked == .minX ? f.minX : f.midX - z.width / 2
-        panel.setFrame(NSRect(x: x, y: f.maxY - z.height, width: z.width, height: z.height), display: true, animate: !Theme.still); keepOnScreen()
+        let to = NSRect(x: min(max(x, v.minX), v.maxX - z.width), y: min(max(f.maxY - z.height, v.minY), v.maxY - z.height), width: z.width, height: z.height)
+        if docked != nil { home = to }
+        if Theme.still { return panel.setFrame(to, display: true) }
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; $0.timingFunction = .init(controlPoints: 0.2, 0.9, 0.3, 1); panel.animator().setFrame(to, display: true) }
     }
     func keepOnScreen() {
         if let e = docked { let was = ui.tucked; ui.tucked = false; docked = nil; panel.setFrame(home, display: true); clamp(); docked = e; if was { tuck() } else { snap() }; return }
@@ -484,7 +506,7 @@ final class ShelfWindow {
 
 struct ShelfView: View {
     static let strip: CGFloat = 74
-    static func size(_ grid: Bool, tiles: Bool = false) -> NSSize { grid ? NSSize(width: 372, height: 348) : NSSize(width: tiles ? 296 : 212, height: 232 + (tiles ? strip : 0)) }
+    static func size(_ grid: Bool, tiles: Bool = false) -> NSSize { grid ? NSSize(width: 416, height: 432) : NSSize(width: tiles ? 288 : 220, height: tiles ? 208 + strip : 228) }
     /// The drop target under a point; must match the row drawn in `body`.
     static func tile(_ p: NSPoint, _ size: NSSize) -> String? {
         let t = Store.shared.c.shelfTiles.compactMap(ShelfActions.of).prefix(4)
@@ -504,25 +526,27 @@ struct ShelfView: View {
             .background(tint ?? .clear, in: Capsule()).glassEffect(.regular, in: Capsule()).frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .ignore).accessibilityLabel("Docked shelf, \(shelf.s.items.count) items")
     }
+    @State private var shown = false
+    @Environment(\.colorScheme) private var dark
     private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        return VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                IconButton("xmark", "Close shelf") { shelf.window?.close() }
-                if let tint { Circle().fill(tint).frame(width: 9, height: 9) }
-                TextField(shelf.s.items.isEmpty ? "Shelf" : "Name", text: $shelf.s.name).textFieldStyle(.plain).font(.system(size: 12, weight: .semibold)).multilineTextAlignment(.center)
-                if shelf.s.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(.secondary) }
-                IconButton(shelf.grid ? "square.stack" : "square.grid.2x2", shelf.grid ? "Show as pile" : "Show all items") { shelf.window?.setGrid(!shelf.grid) }
-            }
-            ShelfBody(shelf: shelf, grid: shelf.grid)
-            if ui.tiles { tiles } else { ShelfFooter(shelf: shelf) }
-        }
-        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background((tint ?? .clear).opacity(0.14), in: shape).glassEffect(.regular, in: shape)
-        .overlay(shape.strokeBorder(ui.over && ui.zone == nil ? Theme.accent : (tint ?? .primary).opacity(tint == nil ? 0.1 : 0.5), lineWidth: ui.over && ui.zone == nil ? 2 : 0.5))
-        .shadow(color: .black.opacity(0.25), radius: 5, y: 2).padding(8)
-        .animation(.easeOut(duration: 0.15), value: ui.over)
-        .contextMenu { if shelf.s.items.isEmpty { Button("Add from Clipboard") { Drops.read(.general) { shelf.add($0) } }; Button("Shelf Settings…") { SettingsWindow.show("shelf") } } }
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous), over = ui.over && ui.zone == nil
+        return Group { if shelf.grid { ShelfDetail(shelf: shelf) } else { pile } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background { MoveArea(shelf: shelf) }
+            .overlay(alignment: .top) { if !ui.tiles { Capsule().fill(.primary.opacity(0.28)).frame(width: 36, height: 4).padding(.top, 6).allowsHitTesting(false) } }
+            .background((tint ?? .black).opacity(tint == nil ? dark == .dark ? 0.28 : 0 : 0.16), in: shape).glassEffect(.regular, in: shape)
+            .overlay(shape.strokeBorder(over ? Theme.accent : (tint ?? .primary).opacity(tint == nil ? 0.14 : 0.55), lineWidth: over ? 3.5 : tint == nil ? 0.5 : 1.5))
+            .shadow(color: .black.opacity(0.28), radius: 6, y: 3).padding(8)
+            .scaleEffect(shown || Theme.still ? over ? 1.03 : 1 : 0.8).animation(Theme.still ? nil : .spring(response: 0.3, dampingFraction: 0.68), value: over)
+            .onAppear { withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) { shown = true } }
+            .contextMenu { if shelf.s.items.isEmpty { Button("Add from Clipboard") { Drops.read(.general) { shelf.add($0) } }; Button("Shelf Settings…") { SettingsWindow.show("shelf") } } }
+    }
+    private var pile: some View {
+        VStack(spacing: 6) {
+            ShelfBody(shelf: shelf, grid: false).padding(.top, ui.tiles ? 0 : 20)
+            if ui.tiles { tiles } else if !shelf.s.items.isEmpty { ShelfPill(shelf: shelf) }
+        }.padding(12)
+        .overlay(alignment: .topLeading) { if !ui.tiles { IconButton("xmark", "Close shelf", size: 28) { shelf.window?.close() }.padding(10) } }
+        .overlay(alignment: .topTrailing) { if !ui.tiles, !shelf.s.items.isEmpty { MenuButton(shelf: shelf, symbol: "chevron.down").frame(width: 28, height: 28).background(.primary.opacity(0.09), in: Circle()).padding(10).help("Actions. Hold ⌥ for recent ones") } }
     }
     private var tiles: some View {
         HStack(spacing: 6) {
@@ -541,7 +565,7 @@ struct ShelfBody: View {
     var body: some View {
         let items = shelf.s.items
         if items.isEmpty {
-            VStack(spacing: 6) { Image(systemName: "tray.and.arrow.down").font(.system(size: 26, weight: .light)); Text("Drop files, links or text").font(.caption).multilineTextAlignment(.center) }
+            VStack(spacing: 8) { Image(systemName: "tray.and.arrow.down").font(.system(size: 28, weight: .light)); Text("Drop it here").font(.system(size: 13, weight: .medium)) }
                 .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if grid {
             ScrollView(showsIndicators: false) {
@@ -556,10 +580,14 @@ struct ShelfBody: View {
             }
         } else {
             ZStack {
-                ForEach(Array(items.suffix(3).enumerated()), id: \.element.id) { n, i in
-                    Thumb(item: i, size: 88).rotationEffect(.degrees(Double(n - min(items.count, 3) + 1) * 8)).shadow(color: .black.opacity(0.2), radius: 2, y: 1).transition(.scale(scale: 0.6).combined(with: .opacity))
+                let top = Array(items.suffix(4))
+                ForEach(Array(top.enumerated()), id: \.element.id) { n, i in
+                    let k = top.count - 1 - n       // 0 is on top
+                    Thumb(item: i, size: 96).rotationEffect(.degrees([0, -7, 8, -13][k])).offset(x: [0, -5, 6, -2][k], y: [0, 2, 1, 4][k]).shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
+                        .transition(.scale(scale: 1.35).combined(with: .opacity))
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).overlay(DragArea(shelf: shelf, items: items, pile: true)).animation(.spring(response: 0.3, dampingFraction: 0.7), value: items.count)
+            }.frame(width: 128, height: 116).overlay(DragArea(shelf: shelf, items: items, pile: true)).frame(maxWidth: .infinity, maxHeight: .infinity)      // around the pile the card moves the shelf
+            .animation(Theme.still ? nil : .spring(response: 0.34, dampingFraction: 0.62), value: items.map(\.id))
         }
     }
 }
@@ -579,10 +607,127 @@ struct ShelfFooter: View {
 /// The actions menu for the selection, or for everything on the shelf.
 struct MenuButton: NSViewRepresentable {
     let shelf: Shelf
+    var symbol = "ellipsis.circle"
     func makeCoordinator() -> C { C() }
     final class C: NSObject { var shelf: Shelf?; @objc func go(_ b: NSButton) { if let s = shelf { ShelfActions.menu(s, s.target, b).popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.maxY + 4), in: b) } } }
     func makeNSView(context: Context) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Actions")!, target: context.coordinator, action: #selector(C.go(_:))); b.isBordered = false; return b
+        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: "Actions")!.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))!, target: context.coordinator, action: #selector(C.go(_:))); b.isBordered = false; return b
     }
     func updateNSView(_ b: NSButton, context: Context) { context.coordinator.shelf = shelf }
+}
+
+/// Lies behind everything on the card: what is not a button or a file moves the shelf.
+struct MoveArea: NSViewRepresentable {
+    let shelf: Shelf
+    final class V: NSView {
+        weak var shelf: Shelf?
+        override func mouseDown(with e: NSEvent) { window?.makeKey(); shelf?.window?.move(e) }
+        override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+    }
+    func makeNSView(context: Context) -> V { V() }
+    func updateNSView(_ v: V, context: Context) { v.shelf = shelf }
+}
+
+/// What a file is, in a few words: "24 KB · 1200×800". Looked up once, off the main thread.
+enum FileFacts {
+    private static let cache = NSCache<NSURL, NSString>()
+    static func size(_ u: URL) -> Int { (try? u.resourceValues(forKeys: [.totalFileSizeKey, .fileSizeKey])).flatMap { $0.totalFileSize ?? $0.fileSize } ?? 0 }
+    static func of(_ u: URL) async -> String {
+        if let c = cache.object(forKey: u as NSURL) { return c as String }
+        let s = await Task.detached(priority: .utility) { () -> String in
+            if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true, UTType(filenameExtension: u.pathExtension)?.conforms(to: .package) != true {
+                let n = (try? FileManager.default.contentsOfDirectory(at: u, includingPropertiesForKeys: nil, options: .skipsHiddenFiles).count) ?? 0; return n == 1 ? "1 item" : "\(n) items"
+            }
+            var out = [size(u).formatted(.byteCount(style: .file))]
+            let t = UTType(filenameExtension: u.pathExtension)
+            if t?.conforms(to: .image) == true, let i = CGImageSourceCreateWithURL(u as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(i, 0, nil) as? [CFString: Any], let w = p[kCGImagePropertyPixelWidth], let h = p[kCGImagePropertyPixelHeight] { out.append("\(w)×\(h)") }
+            if t?.conforms(to: .pdf) == true, let n = CGPDFDocument(u as CFURL)?.numberOfPages { out.append(n == 1 ? "1 page" : "\(n) pages") }
+            if t?.conforms(to: .audiovisualContent) == true, let d = try? await AVURLAsset(url: u).load(.duration).seconds, d.isFinite { out.append(clockTime(d)) }
+            return out.joined(separator: " · ")
+        }.value
+        cache.setObject(s as NSString, forKey: u as NSURL); return s
+    }
+}
+extension Shelf {
+    /// "3 images", "Report.pdf", "6 items"
+    var summary: String {
+        let i = s.items; if i.count == 1 { return i[0].name }
+        let f = i.compactMap(\.file); guard f.count == i.count else { return "\(i.count) items" }
+        let t = f.map { UTType(filenameExtension: $0.pathExtension) }
+        func all(_ k: UTType) -> Bool { !t.isEmpty && t.allSatisfy { $0?.conforms(to: k) == true } }
+        return "\(i.count) " + (all(.image) ? "images" : all(.pdf) ? "PDFs" : all(.audiovisualContent) ? "videos" : "files")
+    }
+}
+
+/// Under the pile: what is on the shelf, and the way to the full list.
+struct ShelfPill: View {
+    @ObservedObject var shelf: Shelf
+    var body: some View {
+        Button { shelf.window?.setGrid(true) } label: {
+            HStack(spacing: 5) {
+                if shelf.busy { ProgressView().controlSize(.mini) }
+                if shelf.s.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)) }
+                Text(!shelf.message.isEmpty ? shelf.message : shelf.s.name.isEmpty ? shelf.summary : shelf.s.name).lineLimit(1).truncationMode(.middle).contentTransition(.numericText())
+                if shelf.message.isEmpty { Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).opacity(0.6) }
+            }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 12).frame(height: 26)
+        }.buttonStyle(PressStyle(radius: 13)).help("Show everything").animation(.easeOut(duration: 0.15), value: shelf.message)
+    }
+}
+
+/// Everything on the shelf, as pictures or as a list.
+struct ShelfDetail: View {
+    @ObservedObject var shelf: Shelf
+    @ObservedObject var store = Store.shared
+    @AppStorage("shelfList") private var list = false
+    @State private var bytes = 0
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                IconButton("chevron.left", "Back to the pile", size: 28) { shelf.window?.setGrid(false) }
+                VStack(alignment: .leading, spacing: 0) {
+                    TextField(shelf.summary, text: $shelf.s.name).textFieldStyle(.plain).font(.system(size: 13, weight: .semibold)).help("Click to name this shelf")
+                    Text(line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if shelf.busy { ProgressView().controlSize(.small) }
+                Menu { Picker("Sort", selection: Binding(get: { store.c.shelfSort }, set: { store.c.shelfSort = $0; shelf.sort() })) { Text("Added").tag("added"); Text("Name").tag("name"); Text("Kind").tag("kind"); Text("Size").tag("size") }.pickerStyle(.inline) } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).background(.primary.opacity(0.09), in: Circle()).contentShape(Circle()) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Sort").accessibilityLabel("Sort")
+                IconButton(list ? "square.grid.2x2" : "list.bullet", list ? "Show as pictures" : "Show as list", size: 28) { list.toggle() }
+                MenuButton(shelf: shelf, symbol: "chevron.down").frame(width: 28, height: 28).background(.primary.opacity(0.09), in: Circle()).help("Actions. Hold ⌥ for recent ones")
+            }
+            if shelf.s.items.isEmpty { ShelfBody(shelf: shelf, grid: true) } else {
+                ScrollView(showsIndicators: false) {
+                    Group {
+                    if list { LazyVStack(spacing: 2) { ForEach(shelf.s.items) { ShelfCell(shelf: shelf, item: $0, row: true) } } }
+                    else { LazyVGrid(columns: Array(repeating: GridItem(spacing: 6), count: 3), spacing: 6) { ForEach(shelf.s.items) { ShelfCell(shelf: shelf, item: $0, row: false) } } }
+                    }.frame(maxWidth: .infinity, minHeight: 354, alignment: .top).background { MoveArea(shelf: shelf) }
+                }.scrollBounceBehavior(.basedOnSize)
+            }
+        }.padding(12).task(id: shelf.s.items.map(\.id)) { let f = shelf.s.items.compactMap(\.file); bytes = await Task.detached { f.map(FileFacts.size).reduce(0, +) }.value }
+    }
+    private var line: String {
+        if !shelf.message.isEmpty { return shelf.message }
+        let n = shelf.s.items.count, p = shelf.picked.count
+        return p > 0 ? "\(p) of \(n) selected" : [shelf.s.name.isEmpty ? "" : shelf.summary, bytes > 0 ? bytes.formatted(.byteCount(style: .file)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+struct ShelfCell: View {
+    @ObservedObject var shelf: Shelf
+    let item: ShelfItem, row: Bool
+    @State private var facts = ""
+    @State private var over = false
+    var body: some View {
+        let on = shelf.picked.contains(item.id), l = row ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 5))
+        l {
+            Thumb(item: item, size: row ? 32 : 72)
+            VStack(alignment: row ? .leading : .center, spacing: 1) {
+                Text(item.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(facts.isEmpty ? " " : facts).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if row { Spacer(minLength: 0) }
+        }
+        .padding(8).frame(maxWidth: .infinity).background(on ? AnyShapeStyle(Theme.accent.opacity(0.35)) : AnyShapeStyle(.primary.opacity(over ? 0.08 : 0)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .opacity(item.exists ? 1 : 0.35).overlay(DragArea(shelf: shelf, items: [item]))
+        .overlay(alignment: .topTrailing) { if over { IconButton("xmark", "Take off the shelf", size: 18) { shelf.remove([item.id]) }.background(.regularMaterial, in: Circle()).padding(5) } }
+        .onHover { over = $0 }.task(id: item.file) { if let f = item.file { facts = await FileFacts.of(f) } else { facts = item.link != nil ? "Link" : "Text" } }
+    }
 }
