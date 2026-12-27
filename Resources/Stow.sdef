@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Stow"><suite name="Stow Suite" code="Stow" description="Control the menu bar.">
+<command name="show hidden items" code="Stowshow" description="Show hidden items."><cocoa class="StowScriptCommand"/></command>
+<command name="show all items" code="Stowshal" description="Show hidden and always hidden items."><cocoa class="StowScriptCommand"/></command>
+<command name="hide items" code="Stowhide" description="Hide items again."><cocoa class="StowScriptCommand"/></command>
+<command name="search items" code="Stowsrch" description="Open the Command Bar."><cocoa class="StowScriptCommand"/><direct-parameter type="text" optional="yes" description="Name"/></command>
+<command name="use profile" code="Stowprof" description="Switch to a profile by name."><cocoa class="StowScriptCommand"/><direct-parameter type="text" description="Name"/></command>
+<command name="open item" code="Stowopen" description="Open a menu bar item by name or bundle identifier."><cocoa class="StowScriptCommand"/><direct-parameter type="text" description="Name"/></command>
+<command name="add to shelf" code="Stowaddf" description="Put files (paths) or text on a shelf."><cocoa class="StowScriptCommand"/><direct-parameter description="A path or text, or a list of them"><type type="text"/><type type="text" list="yes"/><type type="file"/><type type="file" list="yes"/></direct-parameter></command>
+<command name="start timer" code="Stowtimr" description="Start a countdown."><cocoa class="StowScriptCommand"/><direct-parameter type="text" description="Minutes"/></command>
+<command name="list items" code="Stowlitm" description="Names of all menu bar items."><cocoa class="StowScriptCommand"/><result description="Names"><type type="text" list="yes"/></result></command>
+<command name="list profiles" code="Stowlprf" description="Names of all profiles."><cocoa class="StowScriptCommand"/><result description="Names"><type type="text" list="yes"/></result></command>
+</suite></dictionary>
